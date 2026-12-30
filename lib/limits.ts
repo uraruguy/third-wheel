@@ -8,8 +8,8 @@ export const DAILY_LIMITS = {
   /** Speech playback keys: one per spoken reply. */
   voice: { visitor: 40, everyone: 120 },
   speak: { visitor: 40, everyone: 120 },
-  /** One per finished utterance. */
-  decide: { visitor: 300, everyone: 1500 },
+  /** One per finished utterance: an hour of lively talk is about 600. */
+  decide: { visitor: 600, everyone: 3000 },
 } as const;
 
 export type LimitBucket = keyof typeof DAILY_LIMITS;
