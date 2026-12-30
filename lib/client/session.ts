@@ -75,8 +75,7 @@ export class ThirdWheelSession {
   async start() {
     if (this.running) return;
     this.running = true;
-    const sessionId = crypto.randomUUID();
-    this.sessionId = sessionId;
+    this.sessionId = crypto.randomUUID();
     this.pendingNameOnly = false;
     this.inFlight = false;
     this.inFlightMode = null;
@@ -85,35 +84,19 @@ export class ThirdWheelSession {
     this.error = null;
     this.setPhase("listening");
     try {
-      // The microphone first: a declined prompt does not use up a key.
-      const capture = await startMicCapture((pcm) => this.stt?.sendPcm(pcm));
-      if (this.sessionId !== sessionId) {
-        capture.stop();
-        return;
-      }
-      this.capture = capture;
-      const sttKey = await fetchTempKey("transcribe_websocket", sessionId);
-      if (this.sessionId !== sessionId) return;
-      const stt = new SonioxSttClient({
+      const sttKey = await fetchTempKey("transcribe_websocket", this.sessionId);
+      this.stt = new SonioxSttClient({
         onPartial: (text) => this.onPartial(text),
         onEndpoint: (utterance) => this.onEndpoint(utterance),
         onError: (message) => {
-          if (this.stt !== stt) return;
           this.postDebug("error", { source: "stt", message });
           this.fail(message);
-          // Releases the microphone, so "Start listening" works again.
-          this.stop();
         },
       });
-      this.stt = stt;
-      await stt.connect(sttKey);
-    } catch (error) {
-      if (this.sessionId !== sessionId) return;
-      this.fail(
-        error instanceof DailyLimitError
-          ? error.message
-          : "Microphone or speech service is unavailable",
-      );
+      await this.stt.connect(sttKey);
+      this.capture = await startMicCapture((pcm) => this.stt?.sendPcm(pcm));
+    } catch {
+      this.fail("Microphone or speech service is unavailable");
       this.stop();
     }
   }
@@ -310,7 +293,6 @@ export class ThirdWheelSession {
           sessionId: this.sessionId,
         }),
       });
-      if (response.status === 429) throw new DailyLimitError();
       const decision = (await response.json()) as {
         speak?: boolean;
         mode?: SpeakMode;
@@ -335,9 +317,8 @@ export class ThirdWheelSession {
         language: utterance.language,
         generation,
       });
-    } catch (error) {
+    } catch {
       this.postDebug("error", { source: "decide" });
-      if (this.endedByLimit(error, generation)) return;
       if (generation === this.generation) {
         this.inFlight = false;
         this.inFlightMode = null;
@@ -423,7 +404,6 @@ export class ThirdWheelSession {
         }),
       });
 
-      if (response.status === 429) throw new DailyLimitError();
       if (!response.body) throw new Error("empty");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -506,9 +486,8 @@ export class ThirdWheelSession {
         this.spoken = spokenAfterInterrupt(previousSpoken);
         this.emit();
       }
-    } catch (error) {
+    } catch {
       this.postDebug("error", { source: "speak" });
-      if (this.endedByLimit(error, generation)) return;
       this.tts.bargeIn();
       if (!turnCommitted) this.spoken = spokenAfterInterrupt(previousSpoken);
     } finally {
@@ -545,15 +524,6 @@ export class ThirdWheelSession {
     this.emit();
   }
 
-  /** At the daily limit it says so and stops, instead of listening in vain. */
-  private endedByLimit(error: unknown, generation: number): boolean {
-    if (!(error instanceof DailyLimitError)) return false;
-    if (generation !== this.generation) return false;
-    this.fail(error.message);
-    this.stop();
-    return true;
-  }
-
   private fail(message: string) {
     this.postDebug("error", { source: "session", message });
     this.error = message;
@@ -562,8 +532,6 @@ export class ThirdWheelSession {
   }
 
   private postDebug(event: string, fields: Record<string, unknown> = {}) {
-    // The server takes events from the browser only in development.
-    if (process.env.NODE_ENV === "production") return;
     void fetch("/api/debug/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -580,10 +548,6 @@ export class ThirdWheelSession {
   }
 }
 
-class DailyLimitError extends Error {
-  message = "Today’s demo limit is used up. Come back tomorrow.";
-}
-
 async function fetchTempKey(
   usageType: "transcribe_websocket" | "tts_rt",
   sessionId: string,
@@ -593,7 +557,6 @@ async function fetchTempKey(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ usageType, sessionId }),
   });
-  if (response.status === 429) throw new DailyLimitError();
   const data = (await response.json()) as { apiKey?: string };
   if (!response.ok || !data.apiKey) {
     throw new Error("Temporary key unavailable");

@@ -62,12 +62,9 @@ export class SonioxSttClient {
     );
     this.ready = true;
     this.socket.addEventListener("message", (event) => this.onMessage(event.data));
-    // A dropped connection fires only "close" in Chromium.
-    for (const event of ["error", "close"]) {
-      this.socket.addEventListener(event, () =>
-        this.handlers.onError("Speech recognition disconnected"),
-      );
-    }
+    this.socket.addEventListener("error", () =>
+      this.handlers.onError("Speech recognition disconnected"),
+    );
     this.keepalive = window.setInterval(() => {
       if (this.socket?.readyState === WebSocket.OPEN) {
         this.socket.send(JSON.stringify({ type: "keepalive" }));

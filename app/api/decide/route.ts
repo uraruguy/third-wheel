@@ -1,18 +1,24 @@
 import { NextResponse } from "next/server";
 import { debugLog } from "@/lib/debug-log";
 import { routeJevDecision } from "@/lib/jev-routing";
-import { refuseOverLimit } from "@/lib/limits";
 import { decideWithJev } from "@/lib/openrouter";
-import { guardRequest, sessionIdField, textField } from "@/lib/request-guard";
 
 export async function POST(request: Request) {
-  const { refusal, body } = await guardRequest(request);
-  if (refusal) return refusal;
-
-  const sessionId = sessionIdField(body.sessionId);
+  let sessionId: string | undefined;
   try {
-    const recentSpeech = textField(body.recentSpeech);
-    const latestSpeech = textField(body.latestSpeech) || recentSpeech;
+    const body = (await request.json()) as {
+      recentSpeech?: string;
+      topicSummary?: string;
+      inConversation?: boolean;
+      addressed?: boolean;
+      lastSpokenTurn?: string;
+      latestSpeech?: string;
+      topicWindow?: string;
+      sessionId?: string;
+    };
+    sessionId = body.sessionId;
+
+    const recentSpeech = (body.recentSpeech ?? "").trim();
     if (!recentSpeech) {
       debugLog("jev_output", {
         sessionId,
@@ -41,16 +47,13 @@ export async function POST(request: Request) {
       });
     }
 
-    const overLimit = await refuseOverLimit(request, "decide");
-    if (overLimit) return overLimit;
-
     const answers = await decideWithJev({
       recentSpeech,
-      topicSummary: textField(body.topicSummary),
+      topicSummary: body.topicSummary ?? "",
       inConversation: Boolean(body.inConversation),
-      lastSpokenTurn: textField(body.lastSpokenTurn),
-      latestSpeech,
-      topicWindow: textField(body.topicWindow),
+      lastSpokenTurn: body.lastSpokenTurn,
+      latestSpeech: body.latestSpeech ?? recentSpeech,
+      topicWindow: body.topicWindow,
       sessionId,
     });
 
@@ -58,7 +61,7 @@ export async function POST(request: Request) {
       answers,
       addressed: false,
       inConversation: Boolean(body.inConversation),
-      latestSpeech,
+      latestSpeech: body.latestSpeech ?? recentSpeech,
       recentSpeech,
     });
     debugLog("jev_output", { sessionId, ...decision, answers });

@@ -1,32 +1,30 @@
 import { NextResponse } from "next/server";
 import { debugLog } from "@/lib/debug-log";
-import { refuseOverLimit } from "@/lib/limits";
-import { guardRequest, sessionIdField } from "@/lib/request-guard";
-import { createTemporarySonioxKey } from "@/lib/soniox-server";
+import {
+  createTemporarySonioxKey,
+  type SonioxUsageType,
+} from "@/lib/soniox-server";
 
 export async function POST(request: Request) {
-  const { refusal, body } = await guardRequest(request);
-  if (refusal) return refusal;
-
-  const sessionId = sessionIdField(body.sessionId);
-  const usageType = body.usageType;
-  if (usageType !== "transcribe_websocket" && usageType !== "tts_rt") {
-    return NextResponse.json({ error: "Invalid usage type" }, { status: 400 });
-  }
-
-  const overLimit = await refuseOverLimit(
-    request,
-    usageType === "tts_rt" ? "voice" : "listen",
-  );
-  if (overLimit) return overLimit;
-
+  let sessionId: string | undefined;
   try {
-    const key = await createTemporarySonioxKey(usageType);
+    const body = (await request.json()) as {
+      usageType?: string;
+      sessionId?: string;
+    };
+    sessionId = body.sessionId;
+    const usageType = body.usageType;
+    if (usageType !== "transcribe_websocket" && usageType !== "tts_rt") {
+      debugLog("temp_key_fail", { sessionId, reason: "invalid-usage-type" });
+      return NextResponse.json({ error: "Invalid usage type" }, { status: 400 });
+    }
+
+    const key = await createTemporarySonioxKey(usageType as SonioxUsageType);
     debugLog("temp_key", { sessionId, usageType, ok: true });
-    return NextResponse.json(
-      { apiKey: key.apiKey, expiresAt: key.expiresAt },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    return NextResponse.json({
+      apiKey: key.apiKey,
+      expiresAt: key.expiresAt,
+    });
   } catch {
     debugLog("temp_key_fail", { sessionId, source: "soniox" });
     return NextResponse.json(

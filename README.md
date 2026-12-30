@@ -20,10 +20,7 @@ OPENROUTER_API_KEY=
 DEBUG_LOG_SECRET=
 UPSTASH_REDIS_REST_URL=
 UPSTASH_REDIS_REST_TOKEN=
-PAID_ROUTES_DISABLED=
 ```
-
-Lokalno Redis ni obvezen. V produkciji je obvezen (tudi za `npm run build && npm start` in predoglede na Vercelu): brez njega plačljive poti vrnejo 503.
 
 Ključa nikoli ne committaj. `.env.local` je v `.gitignore`.
 
@@ -54,22 +51,11 @@ npm run lint
 npm test
 ```
 
-Testi: wake phrase, pragovi Jev, okna transkripta, parsiranje `NO_SPEAK`, anti-drift, debate, follow-up, omejitve plačljivih poti (ponudniki so nadomeščeni, noben test jih ne kliče).
-
-## Omejitve
-
-Poti `/api/soniox/temporary-key`, `/api/decide` in `/api/speak` kličejo plačljive ponudnike, zato:
-
-- sprejmejo samo klic s strani same aplikacije (`Origin`, `Sec-Fetch-Site`), JSON in telo do 64 kB;
-- štejejo klice na UTC dan, na obiskovalca (zgoščen IP) in za vse skupaj. Meje so v `lib/limits.ts`, števci v Upstash Redis, ker si strežniške instance ne delijo pomnilnika. Če Redis ne odgovori, pot zavrne klic;
-- začasni ključ Soniox velja 60 s za en sam tok; tok za govor traja največ 2 minuti, za poslušanje največ 1 uro;
-- `PAID_ROUTES_DISABLED=1` jih izklopi (na Vercelu je po spremembi potreben nov deploy).
-
-Zgornja meja stroška je skupna dnevna meja, ob njej pa limit porabe pri obeh ponudnikih.
+Testi: wake phrase, pragovi Jev, okna transkripta, parsiranje `NO_SPEAK`, anti-drift, debate, follow-up.
 
 ## Debug dogodki
 
-`GET /api/debug/events` vrne zadnjih ~500 dogodkov (Upstash Redis, sicer pomnilnik). V produkciji branje in pisanje brez `DEBUG_LOG_SECRET` vrneta 401. Dogodki in logi ne vsebujejo izgovorjenega besedila, samo njegovo dolžino.
+`GET /api/debug/events` vrne zadnjih ~500 dogodkov (Upstash Redis, sicer pomnilnik). V produkciji brez `DEBUG_LOG_SECRET` vrne 401.
 
 ```bash
 curl -H "Authorization: Bearer $DEBUG_LOG_SECRET" https://<app>/api/debug/events

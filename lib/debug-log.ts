@@ -1,5 +1,3 @@
-import { redisConfig } from "./redis";
-
 export type DebugEvent = {
   ts: string;
   event: string;
@@ -11,21 +9,7 @@ const MAX_EVENTS = 500;
 const REDIS_KEY = "third-wheel:debug:events";
 const ring: DebugEvent[] = [];
 
-/**
- * The only text that is written down: fixed codes, never what people said.
- * Any other string is stored as its length.
- */
-const CODE_KEYS = new Set([
-  "sessionId",
-  "reason",
-  "source",
-  "mode",
-  "language",
-  "usageType",
-  "kind",
-  "phase",
-]);
-const CODE = /^[\w:-]{1,64}$/;
+const REDACT_KEYS = /api[_-]?key|authorization|secret|password|token/i;
 
 export function debugLog(
   event: string,
@@ -33,8 +17,8 @@ export function debugLog(
 ): DebugEvent {
   const entry: DebugEvent = {
     ts: new Date().toISOString(),
+    event,
     ...sanitize(fields),
-    event: CODE.test(event) ? event : "unknown",
   };
   ring.push(entry);
   if (ring.length > MAX_EVENTS) ring.shift();
@@ -62,12 +46,11 @@ export function isDebugAuthorized(
   return env.NODE_ENV !== "production";
 }
 
-/** The browser reports its events in development; in production only the secret may write. */
-export function isDebugWriteAllowed(
-  request: Request,
-  env: { NODE_ENV?: string; DEBUG_LOG_SECRET?: string } = process.env,
-): boolean {
-  return env.NODE_ENV !== "production" || isDebugAuthorized(request, env);
+function redisConfig(): { url: string; token: string } | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+  return { url: url.replace(/\/$/, ""), token };
 }
 
 async function persistToRedis(entry: DebugEvent) {
@@ -136,18 +119,11 @@ function bearerToken(request: Request): string {
 function sanitize(fields: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
-    if (typeof value === "string") {
-      out[key] =
-        CODE_KEYS.has(key) && CODE.test(value)
-          ? value
-          : `[${value.length} characters]`;
-    } else if (Array.isArray(value)) {
-      out[key] = `[${value.length} items]`;
-    } else if (value && typeof value === "object") {
-      out[key] = sanitize(value as Record<string, unknown>);
-    } else {
-      out[key] = value;
+    if (REDACT_KEYS.test(key)) {
+      out[key] = "[redacted]";
+      continue;
     }
+    out[key] = value;
   }
   return out;
 }
