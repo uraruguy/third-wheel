@@ -2,6 +2,15 @@ import { requireEnv } from "./env";
 
 export type SonioxUsageType = "transcribe_websocket" | "tts_rt";
 
+/** How long one opened stream may last. A spoken reply is one or two sentences. */
+const MAX_SESSION_SECONDS: Record<SonioxUsageType, number> = {
+  transcribe_websocket: 3600,
+  tts_rt: 120,
+};
+
+/** The app opens the stream right after it gets the key. */
+const KEY_LIFETIME_SECONDS = 60;
+
 export async function createTemporarySonioxKey(usageType: SonioxUsageType) {
   const response = await fetch("https://api.soniox.com/v1/auth/temporary-api-key", {
     method: "POST",
@@ -11,9 +20,9 @@ export async function createTemporarySonioxKey(usageType: SonioxUsageType) {
     },
     body: JSON.stringify({
       usage_type: usageType,
-      expires_in_seconds: 3600,
+      expires_in_seconds: KEY_LIFETIME_SECONDS,
       single_use: true,
-      max_session_duration_seconds: 3600,
+      max_session_duration_seconds: MAX_SESSION_SECONDS[usageType],
     }),
   });
 

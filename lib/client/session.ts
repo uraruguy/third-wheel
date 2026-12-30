@@ -532,6 +532,8 @@ export class ThirdWheelSession {
   }
 
   private postDebug(event: string, fields: Record<string, unknown> = {}) {
+    // The server takes events from the browser only in development.
+    if (process.env.NODE_ENV === "production") return;
     void fetch("/api/debug/events", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
