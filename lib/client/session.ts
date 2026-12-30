@@ -75,7 +75,8 @@ export class ThirdWheelSession {
   async start() {
     if (this.running) return;
     this.running = true;
-    this.sessionId = crypto.randomUUID();
+    const sessionId = crypto.randomUUID();
+    this.sessionId = sessionId;
     this.pendingNameOnly = false;
     this.inFlight = false;
     this.inFlightMode = null;
@@ -84,18 +85,30 @@ export class ThirdWheelSession {
     this.error = null;
     this.setPhase("listening");
     try {
-      const sttKey = await fetchTempKey("transcribe_websocket", this.sessionId);
-      this.stt = new SonioxSttClient({
+      // The microphone first: a declined prompt does not use up a key.
+      const capture = await startMicCapture((pcm) => this.stt?.sendPcm(pcm));
+      if (this.sessionId !== sessionId) {
+        capture.stop();
+        return;
+      }
+      this.capture = capture;
+      const sttKey = await fetchTempKey("transcribe_websocket", sessionId);
+      if (this.sessionId !== sessionId) return;
+      const stt = new SonioxSttClient({
         onPartial: (text) => this.onPartial(text),
         onEndpoint: (utterance) => this.onEndpoint(utterance),
         onError: (message) => {
+          if (this.stt !== stt) return;
           this.postDebug("error", { source: "stt", message });
           this.fail(message);
+          // Releases the microphone, so "Start listening" works again.
+          this.stop();
         },
       });
-      await this.stt.connect(sttKey);
-      this.capture = await startMicCapture((pcm) => this.stt?.sendPcm(pcm));
+      this.stt = stt;
+      await stt.connect(sttKey);
     } catch {
+      if (this.sessionId !== sessionId) return;
       this.fail("Microphone or speech service is unavailable");
       this.stop();
     }
