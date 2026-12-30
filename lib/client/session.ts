@@ -107,9 +107,13 @@ export class ThirdWheelSession {
       });
       this.stt = stt;
       await stt.connect(sttKey);
-    } catch {
+    } catch (error) {
       if (this.sessionId !== sessionId) return;
-      this.fail("Microphone or speech service is unavailable");
+      this.fail(
+        error instanceof DailyLimitError
+          ? error.message
+          : "Microphone or speech service is unavailable",
+      );
       this.stop();
     }
   }
@@ -306,6 +310,7 @@ export class ThirdWheelSession {
           sessionId: this.sessionId,
         }),
       });
+      if (response.status === 429) throw new DailyLimitError();
       const decision = (await response.json()) as {
         speak?: boolean;
         mode?: SpeakMode;
@@ -330,8 +335,9 @@ export class ThirdWheelSession {
         language: utterance.language,
         generation,
       });
-    } catch {
+    } catch (error) {
       this.postDebug("error", { source: "decide" });
+      if (this.endedByLimit(error, generation)) return;
       if (generation === this.generation) {
         this.inFlight = false;
         this.inFlightMode = null;
@@ -417,6 +423,7 @@ export class ThirdWheelSession {
         }),
       });
 
+      if (response.status === 429) throw new DailyLimitError();
       if (!response.body) throw new Error("empty");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -499,8 +506,9 @@ export class ThirdWheelSession {
         this.spoken = spokenAfterInterrupt(previousSpoken);
         this.emit();
       }
-    } catch {
+    } catch (error) {
       this.postDebug("error", { source: "speak" });
+      if (this.endedByLimit(error, generation)) return;
       this.tts.bargeIn();
       if (!turnCommitted) this.spoken = spokenAfterInterrupt(previousSpoken);
     } finally {
@@ -537,6 +545,15 @@ export class ThirdWheelSession {
     this.emit();
   }
 
+  /** At the daily limit it says so and stops, instead of listening in vain. */
+  private endedByLimit(error: unknown, generation: number): boolean {
+    if (!(error instanceof DailyLimitError)) return false;
+    if (generation !== this.generation) return false;
+    this.fail(error.message);
+    this.stop();
+    return true;
+  }
+
   private fail(message: string) {
     this.postDebug("error", { source: "session", message });
     this.error = message;
@@ -563,6 +580,10 @@ export class ThirdWheelSession {
   }
 }
 
+class DailyLimitError extends Error {
+  message = "Today’s demo limit is used up. Come back tomorrow.";
+}
+
 async function fetchTempKey(
   usageType: "transcribe_websocket" | "tts_rt",
   sessionId: string,
@@ -572,6 +593,7 @@ async function fetchTempKey(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ usageType, sessionId }),
   });
+  if (response.status === 429) throw new DailyLimitError();
   const data = (await response.json()) as { apiKey?: string };
   if (!response.ok || !data.apiKey) {
     throw new Error("Temporary key unavailable");

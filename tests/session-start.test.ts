@@ -9,6 +9,7 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 let askForMic: () => Promise<unknown>;
 let openMics = 0;
 let keyRequests = 0;
+let keyStatus = 200;
 let sockets: FakeSocket[] = [];
 let last: SessionSnapshot;
 
@@ -47,6 +48,7 @@ function openMic() {
 beforeEach(() => {
   openMics = 0;
   keyRequests = 0;
+  keyStatus = 200;
   sockets = [];
   askForMic = async () => openMic();
   stub("window", globalThis);
@@ -61,7 +63,7 @@ beforeEach(() => {
   stub("WebSocket", FakeSocket);
   stub("fetch", async (url: string) => {
     if (url === KEY_URL) keyRequests += 1;
-    return Response.json({ apiKey: "temp-test" });
+    return Response.json({ apiKey: "temp-test" }, { status: keyStatus });
   });
 });
 
@@ -86,6 +88,13 @@ describe("starting to listen", () => {
     assert.ok(last.error);
   });
 
+  it("says when the daily limit is used up", async () => {
+    keyStatus = 429;
+    await newSession().start();
+    assert.match(last.error ?? "", /demo limit is used up. Come back tomorrow/);
+    assert.equal(openMics, 0);
+  });
+
   it("lets go of everything when stopped during the microphone prompt", async () => {
     let answer = () => {};
     askForMic = () => new Promise((resolve) => (answer = () => resolve(openMic())));
@@ -103,7 +112,7 @@ describe("starting to listen", () => {
     const session = newSession();
     await session.start();
     assert.equal(openMics, 1);
-    sockets[0]!.emit("error");
+    sockets[0]!.emit("close");
     assert.equal(openMics, 0);
     assert.equal(last.phase, "idle");
     assert.ok(last.error);
